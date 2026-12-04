@@ -95,6 +95,9 @@ def push_to_query_fragment_queue(
 
     Raises:
         ValueError: For an unknown ``queue_priority``, or for ``queue_priority`` and ``size_priority`` naming different rules.
+            A wrong or contradicting environment (an unknown QUERY_QUEUE_PRIORITY, or one naming another rule than
+            QUERY_QUEUE_SIZE_PRIORITY) does not raise here: the push returns False with an error log. The handler's own
+            push_to_query_fragment_queue raises a ValueError for it.
     """
     if queue_priority is not None or size_priority is not None:
         resolve_queue_priority(queue_priority, size_priority)

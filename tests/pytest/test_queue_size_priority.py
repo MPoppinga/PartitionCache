@@ -327,6 +327,21 @@ class TestPublicPush:
             push_to_query_fragment_queue([("SELECT 1", "h")], "pk", "integer", queue_priority="biggest_first")  # type: ignore[arg-type]
         get_handler.assert_not_called()
 
+    @pytest.mark.parametrize("environment", [{QUEUE_PRIORITY_ENV: "biggest_first"}, {QUEUE_PRIORITY_ENV: "largest_first", SIZE_PRIORITY_ENV: "true"}])
+    def test_a_wrong_environment_returns_false(self, monkeypatch, caplog, environment):
+        from partitioncache.queue import push_to_query_fragment_queue
+
+        for name, value in environment.items():
+            monkeypatch.setenv(name, value)
+        handler, connection, _ = _mocked_handler()
+        with patch("partitioncache.queue._get_queue_handler", return_value=handler), caplog.at_level(logging.ERROR, logger="PartitionCache"):
+            assert push_to_query_fragment_queue([(_fragment(1), "h1")], "pk", "integer") is False
+
+        handler._get_connection.assert_not_called()  # type: ignore[attr-defined]
+        assert any("Failed to push query variants" in r.getMessage() for r in caplog.records)
+        with pytest.raises(ValueError):
+            handler.push_to_query_fragment_queue([(_fragment(1), "h1")], "pk", "integer")
+
     def test_redis_accepts_and_ignores_it(self):
         from partitioncache.queue_handler.redis import RedisQueueHandler
 
