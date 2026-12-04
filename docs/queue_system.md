@@ -297,7 +297,9 @@ switch stays as an alias: `--size-priority` / `QUERY_QUEUE_SIZE_PRIORITY=true` /
 `smallest_first`, and `--no-size-priority` / `QUERY_QUEUE_SIZE_PRIORITY=false` (or `0`, `no`) / `size_priority=False`
 is `none`. Two settings of one level that name different rules, such as `--queue-priority largest_first
 --size-priority` or `QUERY_QUEUE_PRIORITY=largest_first` with `QUERY_QUEUE_SIZE_PRIORITY=true`, raise a
-`ValueError`; `pcache-add` and `pcache-monitor` refuse them at start.
+`ValueError`; `pcache-add` and `pcache-monitor` refuse them at start. Settings of different levels are not compared:
+an argument overrides both environment variables, so `--queue-priority largest_first` with
+`QUERY_QUEUE_SIZE_PRIORITY=true` runs `largest_first`.
 
 The rule only sets the priority at push time: the PostgreSQL queue processor and the handlers pop by priority as
 before. `push_to_query_fragment_queue_with_priority` of the PostgreSQL handler keeps the priority it is given. The
