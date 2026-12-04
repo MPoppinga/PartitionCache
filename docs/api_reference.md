@@ -573,12 +573,24 @@ if success:
     print("Query added to processing queue")
 ```
 
-#### `push_to_query_variant_queue(query_hash_pairs: list[tuple[str, str]], partition_key: str = "partition_key", partition_datatype: str = "integer", queue_provider: str | None = None, cache_backend: str | None = None)`
+#### `push_to_query_variant_queue(query_hash_pairs: list[tuple[str, str]], partition_key: str = "partition_key", partition_datatype: str = "integer", queue_provider: str | None = None, cache_backend: str | None = None, size_priority: bool | None = None, queue_priority: str | None = None)`
 
 Pushes pre-decomposed query variants — `(query, hash)` pairs as produced by `generate_all_query_hash_pairs()` — directly to the second-tier queue, bypassing decomposition. This is the preferred public name; `push_to_query_fragment_queue` is the historical name for the same callable and remains available.
 
+**Parameters:**
+- `query_hash_pairs` (list[tuple[str, str]]): The `(variant_query, hash)` pairs to push.
+- `partition_key` (str): The partition key of the variants.
+- `partition_datatype` (str): The datatype of the partition key.
+- `queue_provider` (str | None): The queue provider; None uses `QUERY_QUEUE_PROVIDER`.
+- `cache_backend` (str | None): The cache backend the processor should use for these variants; None uses the processor's configuration.
+- `queue_priority` (str | None): Which variants of all queued queries the PostgreSQL queue pops first: `smallest_first` (a new variant gets `10 - tables` of its outer FROM), `largest_first` (`tables`) or `none` (1). Under every rule a push of a waiting variant adds 1. None reads `QUERY_QUEUE_PRIORITY`, then `QUERY_QUEUE_SIZE_PRIORITY`; the default is `smallest_first`. Use one setting for all clients of a queue. The Redis queue ignores it, with a warning. See [Queue Priority for Query Variants](queue_system.md#queue-priority-for-query-variants).
+- `size_priority` (bool | None): Alias of `queue_priority`: True is `smallest_first`, False is `none`.
+
 **Returns:**
-- `bool`: True if all pairs were pushed successfully
+- `bool`: True if all pairs were pushed successfully. False, with an error log, if the push failed, including a wrong or contradicting environment (`QUERY_QUEUE_PRIORITY` unknown, or naming another rule than `QUERY_QUEUE_SIZE_PRIORITY`).
+
+**Raises:**
+- `ValueError`: For an unknown `queue_priority`, or for `queue_priority` and `size_priority` naming different rules.
 
 **Example:**
 ```python

@@ -20,6 +20,7 @@ from partitioncache.cli.common_args import (
     add_verbosity_args,
     check_grid_key,
     check_population_form_args,
+    check_queue_priority_args,
     configure_logging,
     get_database_connection_params,
     grid_cell_size_for,
@@ -174,6 +175,7 @@ def main():
 
     # Load environment variables with validation
     load_environment_with_validation(args.env_file)
+    check_queue_priority_args(parser, args)
 
     # Parse JSON arguments for constraint modifications
     add_constraints, remove_constraints_all, remove_constraints_add = parse_variant_generation_json_args(args)
@@ -263,13 +265,25 @@ def main():
             # Smallest variants first, so the monitor's cache optimization can restrict the larger ones with them
             query_hash_pairs = order_variants_for_population(query_hash_pairs)
             success = partitioncache.push_to_query_fragment_queue(
-                query_hash_pairs, args.partition_key, args.partition_datatype, queue_provider, cache_backend=queue_cache_backend, size_priority=args.size_priority
+                query_hash_pairs,
+                args.partition_key,
+                args.partition_datatype,
+                queue_provider,
+                cache_backend=queue_cache_backend,
+                size_priority=args.size_priority,
+                queue_priority=args.queue_priority,
             )
         else:  # Push the cleaned query as a single variant (no recomposition)
             query = clean_query(query)
             query_hash_pairs = [(query, hash_query(query))]
             success = partitioncache.push_to_query_fragment_queue(
-                query_hash_pairs, args.partition_key, args.partition_datatype, queue_provider, cache_backend=queue_cache_backend, size_priority=args.size_priority
+                query_hash_pairs,
+                args.partition_key,
+                args.partition_datatype,
+                queue_provider,
+                cache_backend=queue_cache_backend,
+                size_priority=args.size_priority,
+                queue_priority=args.queue_priority,
             )
         if success:
             logger.info("Query successfully added to query variant queue")

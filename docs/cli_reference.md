@@ -367,9 +367,13 @@ All queue operations now use non-blocking upsert functions:
 ### Backend Configuration
 - `--queue-provider QUERY_QUEUE_PROVIDER` - Queue provider (`postgresql`, `redis`)
   - **Default**: `postgresql`
-- `--size-priority` / `--no-size-priority` (`pcache-add`, `pcache-monitor`) - Pop the smaller query variants of all
-  queued queries first (PostgreSQL variant queue, see [Queue System](queue_system.md#size-priority-for-query-variants))
-  - **Default**: on, or `QUERY_QUEUE_SIZE_PRIORITY`
+- `--queue-priority {smallest_first,largest_first,none}` (`pcache-add`, `pcache-monitor`) - Which query variants of
+  all queued queries the PostgreSQL variant queue pops first: the smallest, the largest (most specific), or in push
+  order (see [Queue System](queue_system.md#queue-priority-for-query-variants)). Use one setting for all clients of a
+  queue. The Redis provider ignores it, with a warning.
+  - **Default**: `QUERY_QUEUE_PRIORITY`, then `QUERY_QUEUE_SIZE_PRIORITY`, else `smallest_first`
+- `--size-priority` / `--no-size-priority` (`pcache-add`, `pcache-monitor`) - Alias of `--queue-priority smallest_first`
+  / `--queue-priority none`; given with a `--queue-priority` that names another rule, the command refuses to start
 - `--cache-backend CACHE_BACKEND` - Cache backend type
   - **Default**: `postgresql_bit`
   - **Options**: `postgresql_array`, `postgresql_bit`, `redis_set`, `redis_bit`, etc.

@@ -22,12 +22,13 @@ from partitioncache.cli.common_args import (
     add_environment_args,
     add_grid_args,
     add_population_form_args,
-    add_size_priority_arg,
+    add_queue_priority_args,
     add_spatial_args,
     add_variant_generation_args,
     add_verbosity_args,
     check_grid_key,
     check_population_form_args,
+    check_queue_priority_args,
     get_database_connection_params,
     grid_cell_size_for,
     lazy_insertion_refusal_for,
@@ -51,7 +52,7 @@ from partitioncache.queue import (
     push_to_original_query_queue,
     push_to_query_fragment_queue,
 )
-from partitioncache.queue_handler.size_priority import size_priority_enabled
+from partitioncache.queue_handler.size_priority import queue_priority_log, resolve_queue_priority
 from partitioncache.spatial_grid import GRID_GENERATION_KWARGS
 
 logger = get_thread_aware_logger("PartitionCache")
@@ -278,7 +279,12 @@ def decompose_original_query(query: str, partition_key: str, partition_datatype:
     # For spatial queries, resolve and pass cache_backend so the processor knows which handler to use
     queue_cache_backend = resolved_backend
     success = push_to_query_fragment_queue(
-        query_hash_pairs, partition_key, partition_datatype, cache_backend=queue_cache_backend, size_priority=getattr(args, "size_priority", None)
+        query_hash_pairs,
+        partition_key,
+        partition_datatype,
+        cache_backend=queue_cache_backend,
+        size_priority=getattr(args, "size_priority", None),
+        queue_priority=getattr(args, "queue_priority", None),
     )
     if success:
         logger.debug(f"Pushed {len(query_hash_pairs)} query variants to the variant queue")
@@ -1054,7 +1060,7 @@ def main():
     add_spatial_args(parser, include_buffer_distance=False)
     add_grid_args(parser)
     add_verbosity_args(parser)
-    add_size_priority_arg(parser.add_argument_group("queue configuration"))
+    add_queue_priority_args(parser.add_argument_group("queue configuration"))
 
     # Cache backend argument with bitsize support
     cache_group = parser.add_argument_group("cache configuration")
@@ -1119,6 +1125,7 @@ def main():
 
     # Load environment variables
     load_environment_with_validation(args.env_file)
+    check_queue_priority_args(parser, args)
 
     # Parse JSON arguments for constraint modifications
     add_constraints, remove_constraints_all, remove_constraints_add = parse_variant_generation_json_args(args)
@@ -1218,7 +1225,7 @@ def main():
 
     _log_execution_settings(args)
 
-    logger.info(f"- Variant queue size priority: {'ENABLED' if size_priority_enabled(args.size_priority) else 'DISABLED'}")
+    logger.info(f"- Variant queue size priority: {queue_priority_log(resolve_queue_priority(args.queue_priority, args.size_priority))}")
 
     # Log lazy insertion configuration
     logger.info(f"- Lazy insertion: {'DISABLED' if args.disable_lazy_insertion else 'ENABLED (when conditions met)'}")

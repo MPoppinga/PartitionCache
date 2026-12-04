@@ -246,17 +246,26 @@ def add_queue_args(parser: argparse.ArgumentParser) -> None:
         choices=["postgresql", "redis"],
         help="Queue provider to use (if not specified, uses QUERY_QUEUE_PROVIDER environment variable)",
     )
-    add_size_priority_arg(queue_group)
+    add_queue_priority_args(queue_group)
 
 
-def add_size_priority_arg(group: argparse.ArgumentParser | argparse._ArgumentGroup) -> None:
-    """Add --size-priority / --no-size-priority (unset: QUERY_QUEUE_SIZE_PRIORITY, default on)."""
+def add_queue_priority_args(group: argparse.ArgumentParser | argparse._ArgumentGroup) -> None:
+    """Add --queue-priority and its alias --size-priority / --no-size-priority (unset: the environment, see check_queue_priority_args)."""
+    from partitioncache.queue_handler.size_priority import QUEUE_PRIORITIES
+
+    group.add_argument(
+        "--queue-priority",
+        choices=QUEUE_PRIORITIES,
+        default=None,
+        help="Which query variants of all queued queries the PostgreSQL variant queue pops first: smallest_first (a new "
+        "variant gets priority 10 - its tables), largest_first (its tables) or none (1); a re-push adds 1. Use one setting "
+        "for all clients of a queue (default: QUERY_QUEUE_PRIORITY, then QUERY_QUEUE_SIZE_PRIORITY, else smallest_first)",
+    )
     group.add_argument(
         "--size-priority",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Pop the smaller query variants of all queued queries first: priority 10 - tables in the PostgreSQL "
-        "variant queue (default: on, or QUERY_QUEUE_SIZE_PRIORITY). --no-size-priority pushes every variant with priority 1",
+        help="Alias: --size-priority is --queue-priority smallest_first, --no-size-priority is --queue-priority none",
     )
 
 
@@ -289,6 +298,20 @@ def check_population_form_args(parser: argparse.ArgumentParser, args: argparse.N
         parser.error(f"--population-form (or PARTITION_CACHE_POPULATION_FORM) must be one of {', '.join(POPULATION_FORMS)}, not {args.population_form!r}")
     if args.population_key_unique and args.population_form != "exists":
         parser.error("--population-key-unique needs --population-form exists")
+
+
+def check_queue_priority_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse a --queue-priority that contradicts --size-priority, and a wrong or contradicting queue priority environment.
+
+    Call it after the environment is loaded: with neither option given, QUERY_QUEUE_PRIORITY and QUERY_QUEUE_SIZE_PRIORITY
+    are checked.
+    """
+    from partitioncache.queue_handler.size_priority import resolve_queue_priority
+
+    try:
+        resolve_queue_priority(args.queue_priority, args.size_priority)
+    except ValueError as e:
+        parser.error(str(e))
 
 
 def add_verbosity_args(parser: argparse.ArgumentParser) -> None:

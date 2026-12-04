@@ -4,6 +4,8 @@ Abstract base class for queue handlers.
 
 from abc import ABC, abstractmethod
 
+from partitioncache.queue_handler.size_priority import QueuePriority
+
 
 class AbstractQueueHandler(ABC):
     """
@@ -45,6 +47,7 @@ class AbstractQueueHandler(ABC):
         partition_datatype: str | None = None,
         cache_backend: str | None = None,
         size_priority: bool | None = None,
+        queue_priority: QueuePriority | None = None,
     ) -> bool:
         """
         Push query variants (as (query, hash) pairs) directly to the query variant queue
@@ -55,8 +58,10 @@ class AbstractQueueHandler(ABC):
             partition_key (str): The partition key for these query variants.
             partition_datatype (str): The datatype of the partition key (default: None).
             cache_backend (str): The cache backend to use for processing (default: None, uses processor config).
-            size_priority (bool): Pop the smaller fragments of all queries first, in a queue with priorities
-                (None: QUERY_QUEUE_SIZE_PRIORITY, default on). A queue without priorities ignores it.
+            size_priority (bool): Alias of ``queue_priority``: True is ``smallest_first``, False is ``none``.
+            queue_priority (str): Which fragments of all queued queries pop first, in a queue with priorities:
+                ``smallest_first``, ``largest_first`` or ``none`` (None: QUERY_QUEUE_PRIORITY, then
+                QUERY_QUEUE_SIZE_PRIORITY, default ``smallest_first``). A queue without priorities ignores it.
 
         Returns:
             bool: True if all variants were pushed successfully, False otherwise.
@@ -189,6 +194,7 @@ class AbstractPriorityQueueHandler(AbstractQueueHandler):
         partition_datatype: str | None = None,
         cache_backend: str | None = None,
         size_priority: bool | None = None,
+        queue_priority: QueuePriority | None = None,
     ) -> bool:
         """
         Default implementation using priority system with priority=1; a handler that supports size priority overrides it.
