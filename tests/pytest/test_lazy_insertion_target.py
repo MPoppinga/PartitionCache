@@ -136,6 +136,8 @@ def monitor_args():
         enable_duckdb_acceleration=False,
         grid_cell_size={},
         cache_backend="postgresql_array",
+        population_form="distinct",
+        population_key_unique=False,
     )
     original = getattr(mcq_module, "args", None)
     mcq_module.args = args

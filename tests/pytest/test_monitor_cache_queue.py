@@ -65,6 +65,8 @@ def mock_args():
     args.prefer_lazy_optimization = True
     args.join_every_table = False
     args.isolate_key_table_join = False
+    args.population_form = "distinct"
+    args.population_key_unique = False
     args.planner_collapse_limit = None
     args.fold_key_subqueries = None
     # Add DuckDB acceleration args

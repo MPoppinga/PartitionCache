@@ -2748,6 +2748,110 @@ def variant_key_alias(query: str, partition_key: str, sql_dialect: str = "postgr
     return None
 
 
+POPULATION_FORMS = ("distinct", "exists")
+# The generator names the partition-join table of a variant p1 (p<N> if that alias is taken) and its other tables t<N>
+_PARTITION_JOIN_VARIANT_ALIAS_RE = re.compile(r"p\d+")
+# The clauses a variant SELECT may have to be put in the EXISTS form; any other clause keeps the variant as it is
+_EXISTS_FORM_CLAUSES = frozenset({"expressions", "distinct", "from_", "joins", "where"})
+
+
+def to_population_form(query: str, partition_key: str, form: str = "distinct", *, key_unique: bool = False, sql_dialect: str = "postgres") -> str:
+    """The text a query variant is executed in to populate the cache.
+
+    ``"distinct"`` (the default) returns ``query`` unchanged. ``"exists"`` puts a variant that selects the key of its
+    partition-join table into the form
+
+        SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM <other tables> WHERE <conditions>)
+
+    which returns the same keys: a partition-join table row is kept if some combination of the other tables meets
+    the conditions, and PostgreSQL can stop at the first one. ``key_unique=True`` also drops the outer DISTINCT,
+    for a partition-join table that holds each key once.
+
+    Only the execution text changes: the hash, the cache lookup, the queued text and the stored query text stay those
+    of the variant. Returned unchanged: a dialect other than PostgreSQL; a variant without a partition-join table
+    (the generator's alias ``p1``) or with no other table; a partition-key subquery condition (``<alias>.<key> IN
+    (SELECT ...)`` or ``= ANY (SELECT ...)``); geometry or grid-cell output; and anything but a single ``SELECT
+    DISTINCT <alias>.<key>`` over a comma-separated list of tables (explicit joins, GROUP BY, ORDER BY, LIMIT, a WITH
+    clause, a set operation, a script).
+
+    Args:
+        query: A query variant, as from ``generate_all_query_hash_pairs``.
+        partition_key: The partition key column the variant selects.
+        form: ``"distinct"`` or ``"exists"``.
+        key_unique: ``"exists"`` only: the partition-join table holds each key once, so the outer DISTINCT is dropped.
+        sql_dialect: The dialect the variant runs in; only ``"postgres"`` is put in the EXISTS form.
+
+    Raises:
+        ValueError: For an unknown form.
+    """
+    if form not in POPULATION_FORMS:
+        raise ValueError(f"Unknown population form {form!r}, expected one of {POPULATION_FORMS}")
+    if form == "distinct" or sql_dialect != "postgres":
+        return query
+    rewritten = _exists_population_form(query, partition_key, key_unique)
+    return query if rewritten is None else rewritten
+
+
+def _exists_population_form(query: str, partition_key: str, key_unique: bool) -> str | None:
+    """The EXISTS form of a variant (see ``to_population_form``), or None if it does not qualify."""
+    try:
+        select = sqlglot.parse_one(query, read=_DIALECT)
+    except ParseError:
+        return None
+    if not isinstance(select, exp.Select) or any(value for key, value in select.args.items() if key not in _EXISTS_FORM_CLAUSES):
+        return None
+    distinct = select.args.get("distinct")
+    if not isinstance(distinct, exp.Distinct) or distinct.args.get("on") is not None or len(select.expressions) != 1:
+        return None
+    key = select.expressions[0]
+    if not isinstance(key, exp.Column) or key.name != partition_key or not _PARTITION_JOIN_VARIANT_ALIAS_RE.fullmatch(key.table):
+        return None
+    from_ = select.args.get("from_")
+    joins = select.args.get("joins") or []
+    if from_ is None or any(value for join in joins for name, value in join.args.items() if name != "this"):
+        return None  # only comma-separated tables: an explicit join's ON or kind does not move into the EXISTS as is
+    tables = [from_.this, *(join.this for join in joins)]
+    if not all(isinstance(table, exp.Table) for table in tables):
+        return None
+    hubs = [table for table in tables if table.alias_or_name == key.table]
+    if len(hubs) != 1 or len(tables) < 2:
+        return None
+    where = select.args.get("where")
+    if where is not None and any(_is_partition_key_subquery_condition(conjunct, partition_key) for conjunct in _conjuncts(where.this)):
+        return None  # a partition-key subquery stays a filter of the whole statement, as in the DISTINCT form
+
+    others = [table for table in tables if table is not hubs[0]]
+    inner = exp.Select(expressions=[exp.Literal.number(1)]).from_(others[0].copy(), copy=False)
+    if others[1:]:
+        inner.set("joins", [exp.Join(this=table.copy()) for table in others[1:]])
+    if where is not None:
+        inner.set("where", where.copy())
+    outer = exp.Select(expressions=[key.copy()]).from_(hubs[0].copy(), copy=False).where(exp.Exists(this=inner), copy=False)
+    if not key_unique:
+        outer.set("distinct", exp.Distinct())
+    return outer.sql(dialect=_DIALECT)
+
+
+def _conjuncts(condition: exp.Expr) -> list[exp.Expr]:
+    """The top-level AND terms of a condition, without enclosing parentheses."""
+    while isinstance(condition, exp.Paren):
+        condition = condition.this
+    if isinstance(condition, exp.And):
+        return _conjuncts(condition.this) + _conjuncts(condition.expression)
+    return [condition]
+
+
+def _is_partition_key_subquery_condition(condition: exp.Expr, partition_key: str) -> bool:
+    """Whether a condition is ``<alias>.<key> IN (SELECT ...)`` or ``<alias>.<key> = ANY (SELECT ...)``."""
+    if isinstance(condition, exp.In) and condition.args.get("query") is not None:
+        column = condition.this
+    elif isinstance(condition, exp.EQ) and isinstance(condition.expression, exp.Any) and isinstance(condition.expression.this, exp.Subquery | exp.Select):
+        column = condition.this
+    else:
+        return False
+    return isinstance(column, exp.Column) and column.name == partition_key
+
+
 def hash_query(query: str) -> str:
     return hashlib.sha1(query.encode()).hexdigest()
 

@@ -876,7 +876,22 @@ for variant, variant_hash in order_variants_for_population(generate_all_query_ha
     ...  # execute variant and store its keys under variant_hash
 ```
 
-### `populate_query_variants(query_hash_pairs, partition_key, cache_handler, db_handler, restrict=True, max_restriction_keys=None, method="IN", sql_dialect="postgres", variant_settings=None, lazy=False)`
+### `to_population_form(query: str, partition_key: str, form="distinct", *, key_unique=False, sql_dialect="postgres")`
+
+The text a query variant is executed in to populate the cache. `"distinct"` (the default) returns the variant unchanged. `"exists"` executes a variant that selects the key of its partition-join table (the generator's alias `p1`) as
+
+```sql
+SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM <other tables> WHERE <conditions>)
+```
+
+It returns the same keys: a row of the partition-join table is kept if some combination of the other tables meets the conditions, and PostgreSQL can stop at the first one (a nested loop semi join per key), where the `SELECT DISTINCT` form builds every combination before the duplicates are removed. Whether that is faster depends on the plan: with a hash or merge semi join there is no early stop, and a very selective variant can be slower than its `SELECT DISTINCT` form.
+
+- `key_unique=True` also drops the outer `DISTINCT`, for a partition-join table that holds each key once.
+- Only the execution text changes. The hash, the cache lookup, the queued text and the stored query text stay those of the variant, so existing cache entries remain valid and both forms can populate the same cache.
+- Returned unchanged: a dialect other than PostgreSQL; a variant without a partition-join table, or with no other table; a partition-key subquery condition (`<alias>.<key> IN (SELECT ...)` or `= ANY (SELECT ...)`), which stays a filter of the whole statement; geometry or grid-cell output; and anything but a single `SELECT DISTINCT <alias>.<key>` over a comma-separated list of tables (explicit joins, `GROUP BY`, `ORDER BY`, `LIMIT`, a `WITH` clause, a set operation, a script).
+- Used by `populate_query_variants(population_form=...)`, `pcache-add --direct --population-form` and `pcache-monitor --population-form`. A restriction with the cache is looked up on the variant and applied to the partition-join table of the EXISTS form.
+
+### `populate_query_variants(query_hash_pairs, partition_key, cache_handler, db_handler, restrict=True, max_restriction_keys=None, method="IN", sql_dialect="postgres", variant_settings=None, lazy=False, population_form="distinct", population_key_unique=False)`
 
 Executes and caches the variants of one query sequentially, smallest first. Each variant is restricted with the cache the way a query is (`partitioncache.population.restrict_with_cache`): `get_partition_keys` (or `get_partition_keys_lazy` with `lazy=True`) generates the variant's sub-variants, hashes them and intersects the cached entries among them. A sub-variant joins a subset of the variant's tables and keeps a subset of its conditions (distance bounds possibly widened by `bucket_steps`), so its keys are a superset of the variant's keys; restricted to the intersection, the variant returns the same keys. Variants that use a table several times are restricted like any other.
 
@@ -888,6 +903,7 @@ Executes and caches the variants of one query sequentially, smallest first. Each
 - `join_every_table=True` (`TMP_TABLE_JOIN` and `UNLOGGED_TABLE_JOIN` only) joins the key table to every table of a variant; refused for keys without partition key joins. Without it, the JOIN methods join the key table to the variant's key table (p0).
 - `isolate_key_table_join=True` (`TMP_TABLE_JOIN` and `UNLOGGED_TABLE_JOIN` only) writes the key table's side of the join as `COALESCE(k, k)`; see `extend_query_with_partition_keys`.
 - `lazy=True` restricts with a subquery on the cache (`IN_SUBQUERY`, `TMP_TABLE_IN`, `TMP_TABLE_JOIN`, `UNLOGGED_TABLE_IN` or `UNLOGGED_TABLE_JOIN`); it needs an `AbstractCacheHandler_Lazy` whose tables the database can read, and no key limit.
+- `population_form="exists"` executes each variant that joins a partition-join table in its EXISTS form (`to_population_form`), on PostgreSQL; `population_key_unique=True` drops its outer `DISTINCT`. The lookup, the hash and the stored query text stay those of the variant, and a restriction goes on the partition-join table. Default `"distinct"`: the variants run as they are.
 - Spatial and grid variants (`geometry_column`, `grid_cell_size` in `variant_settings`) are populated unrestricted with a warning.
 - Relaxations that failed, timed out or are still running have no entry and do not restrict.
 - `db_handler.execute` must raise on errors. A failure returned as an empty result would be cached as "no rows" and empty every variant it restricts; `SQLiteDBHandler` logs errors and returns `[]`.

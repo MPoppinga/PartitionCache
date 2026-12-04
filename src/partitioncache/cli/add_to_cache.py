@@ -13,11 +13,13 @@ from partitioncache.cli.common_args import (
     add_database_args,
     add_environment_args,
     add_grid_args,
+    add_population_form_args,
     add_queue_args,
     add_spatial_args,
     add_variant_generation_args,
     add_verbosity_args,
     check_grid_key,
+    check_population_form_args,
     configure_logging,
     get_database_connection_params,
     grid_cell_size_for,
@@ -36,6 +38,7 @@ from partitioncache.query_processor import (
     hash_query,
     order_variants_for_population,
     query_contains_top_level_outer_join,
+    to_population_form,
 )
 from partitioncache.spatial_grid import GRID_GENERATION_KWARGS
 
@@ -147,8 +150,10 @@ def main():
     add_variant_generation_args(parser)
     add_environment_args(parser)
     add_verbosity_args(parser)
+    add_population_form_args(parser.add_argument_group("population options (--direct)"))
 
     args = parser.parse_args()
+    check_population_form_args(parser, args)
     if args.max_restriction_keys is not None and args.max_restriction_keys < 0:
         parser.error("--max-restriction-keys must not be negative")
     if (args.restrict_variants or args.max_restriction_keys is not None) and not args.direct:
@@ -164,6 +169,8 @@ def main():
 
     # Configure logging based on verbosity
     configure_logging(args)
+    if args.population_form != "distinct" and not args.direct:
+        logger.warning("--population-form applies to --direct; queued variants run in the form of the pcache-monitor that executes them")
 
     # Load environment variables with validation
     load_environment_with_validation(args.env_file)
@@ -394,6 +401,8 @@ def main():
                         isolate_key_table_join=args.isolate_key_table_join,
                         planner_collapse_limit=args.planner_collapse_limit,
                         fold_key_subqueries={None: False, "integer": True}.get(args.fold_key_subqueries, args.fold_key_subqueries),
+                        population_form=args.population_form,
+                        population_key_unique=args.population_key_unique,
                     )
                     logger.info(f"Populated query variants: {stats}")
                     population_failed = bool(stats.failed or stats.store_failed)
@@ -407,7 +416,18 @@ def main():
 
                         # Execute query and store results. An empty result is stored too: the variant has no
                         # rows, which restricts later queries to nothing. Execution errors raise instead.
-                        result = set(db_handler.execute(fragment_query))
+                        # The text the variant runs in (--population-form); the hash and the stored text stay the variant's
+                        result = set(
+                            db_handler.execute(
+                                to_population_form(
+                                    fragment_query,
+                                    args.partition_key,
+                                    args.population_form,
+                                    key_unique=args.population_key_unique,
+                                    sql_dialect=sql_dialect_for_backend(args.db_backend),
+                                )
+                            )
+                        )
                         if cache.set_cache(hash_value, result) and cache.set_query(hash_value, fragment_query):
                             logger.debug(f"Stored query {hash_value} with {len(result)} results")
                         else:

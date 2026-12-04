@@ -21,11 +21,13 @@ from partitioncache.cli.common_args import (
     add_database_args,
     add_environment_args,
     add_grid_args,
+    add_population_form_args,
     add_size_priority_arg,
     add_spatial_args,
     add_variant_generation_args,
     add_verbosity_args,
     check_grid_key,
+    check_population_form_args,
     get_database_connection_params,
     grid_cell_size_for,
     lazy_insertion_refusal_for,
@@ -39,7 +41,7 @@ from partitioncache.db_handler import get_db_handler
 from partitioncache.logging_utils import configure_enhanced_logging, get_thread_aware_logger
 from partitioncache.population import RestrictionCounts, restrict_with_cache
 from partitioncache.query_accelerator import create_query_accelerator
-from partitioncache.query_processor import generate_all_query_hash_pairs, hash_query, order_variants_for_population
+from partitioncache.query_processor import generate_all_query_hash_pairs, hash_query, order_variants_for_population, to_population_form
 from partitioncache.queue import (
     get_queue_lengths,
     pop_from_original_query_queue,
@@ -312,7 +314,9 @@ restriction_counts = RestrictionCounts()
 restriction_counts_lock = threading.Lock()
 
 
-def apply_cache_optimization(query: str, query_hash: str, partition_key: str, partition_datatype: str | None, cache_handler, args) -> tuple[str, bool, dict]:
+def apply_cache_optimization(
+    query: str, query_hash: str, partition_key: str, partition_datatype: str | None, cache_handler, args, execution_query: str | None = None
+) -> tuple[str, bool, dict]:
     """
     Restrict a fragment to the cached keys of its relaxations before it runs (``restrict_with_cache``).
 
@@ -327,6 +331,8 @@ def apply_cache_optimization(query: str, query_hash: str, partition_key: str, pa
         partition_datatype: Datatype of the partition key
         cache_handler: Cache handler instance
         args: Command line arguments
+        execution_query: The text the fragment runs in, if not ``query`` (its population form). The lookup uses
+            ``query``; the restriction goes on ``execution_query``, which is also returned when nothing is restricted.
 
     Returns:
         tuple: (optimized_query, was_optimized, stats)
@@ -335,13 +341,14 @@ def apply_cache_optimization(query: str, query_hash: str, partition_key: str, pa
             - stats: Dictionary with optimization statistics
     """
     stats: dict[str, Any] = {"total_hashes": 0, "cache_hits": 0, "method_used": None}
+    unrestricted = query if execution_query is None else execution_query
 
     if not args.enable_cache_optimization or args.disable_cache_optimization:
-        return query, False, stats
+        return unrestricted, False, stats
     if partition_datatype == "geometry":
         # A spatial fragment would need the buffered spatial filter of a query, not a key list
         logger.debug(f"No cache optimization for {query_hash}: spatial key '{partition_key}'")
-        return query, False, stats
+        return unrestricted, False, stats
 
     max_keys = args.max_restriction_keys
     # A key limit needs the key count: the PostgreSQL handlers count a lazy intersection, others take the eager path
@@ -366,12 +373,13 @@ def apply_cache_optimization(query: str, query_hash: str, partition_key: str, pa
                 fold_key_subqueries=fold,
                 fold_column_resolver=column_resolver,
                 sql_dialect=sql_dialect_for_backend(args.db_backend),
+                execution_query=execution_query,
             )
     except Exception as e:
         logger.warning(f"Failed to apply cache optimization to {query_hash}: {e}")
         with restriction_counts_lock:
             restriction_counts.lookup_failed += 1
-        return query, False, stats
+        return unrestricted, False, stats
 
     stats["total_hashes"] = restriction.generated
     stats["cache_hits"] = restriction.hits
@@ -382,7 +390,7 @@ def apply_cache_optimization(query: str, query_hash: str, partition_key: str, pa
             restriction_counts.count_unrestricted(restriction.reason or "no_relaxation")
     if not restriction.restricted:
         logger.debug(f"No cache optimization for {query_hash}: {restriction.reason} ({restriction.hits}/{restriction.generated} cache hits)")
-        return query, False, stats
+        return unrestricted, False, stats
 
     stats["method_used"] = restriction.method
     keys = "" if restriction.keys is None else f", {restriction.keys} keys"
@@ -460,6 +468,16 @@ def lazy_insertion_refused(cache_backend: str, cache_handler) -> str | None:
     return reason
 
 
+def _population_text(query: str, partition_key: str, args) -> str:
+    """The text a fragment runs in: its EXISTS form with --population-form exists (``to_population_form``), else itself.
+
+    The EXISTS form is for PostgreSQL's planner; with DuckDB acceleration a fragment runs as it is.
+    """
+    if args.enable_duckdb_acceleration:
+        return query
+    return to_population_form(query, partition_key, args.population_form, key_unique=args.population_key_unique, sql_dialect=sql_dialect_for_backend(args.db_backend))
+
+
 def run_and_store_query(query: str, query_hash: str, partition_key: str, partition_datatype: str | None = None, item_cache_backend: str | None = None):
     """Worker function to execute and store a query."""
     logger.info(f"WORKER THREAD START: Processing query {query_hash}")
@@ -482,7 +500,8 @@ def run_and_store_query(query: str, query_hash: str, partition_key: str, partiti
             if partition_datatype is None:
                 logger.info(f"No datatype for partition key '{partition_key}' in the queue or the cache: {query_hash} runs without lazy insertion")
 
-        query_to_execute = query
+        # The text the fragment runs in (--population-form); its hash, lookups and stored text stay the fragment's
+        query_to_execute = _population_text(query, partition_key, args)
         optimization_applied = False
         optimization_stats = {}
 
@@ -490,7 +509,13 @@ def run_and_store_query(query: str, query_hash: str, partition_key: str, partiti
         # without the widening that keeps the restriction sound, so they always run unoptimized
         if args.enable_cache_optimization and not args.disable_cache_optimization and grid_cell_size_for(args, partition_key) is None:
             query_to_execute, optimization_applied, optimization_stats = apply_cache_optimization(
-                query, query_hash, partition_key, partition_datatype, cache_handler, args
+                query,
+                query_hash,
+                partition_key,
+                partition_datatype,
+                cache_handler,
+                args,
+                execution_query=None if query_to_execute == query else query_to_execute,
             )
 
         if partition_datatype is not None:
@@ -1038,8 +1063,11 @@ def main():
         help="Let DuckDB read tables that were not preloaded directly from PostgreSQL, instead of running such queries on PostgreSQL",
     )
 
+    add_population_form_args(parser.add_argument_group("population options"))
+
     global args, constraint_args
     args = parser.parse_args()
+    check_population_form_args(parser, args)
     if args.max_restriction_keys is not None and args.max_restriction_keys < 0:
         parser.error("--max-restriction-keys must not be negative")
     if args.join_every_table and args.cache_optimization_method not in JOIN_METHODS:
@@ -1173,6 +1201,11 @@ def main():
         if args.cache_optimization_method in JOIN_METHODS:
             logger.info(f"  - Joined tables: {'every table (--join-every-table)' if args.join_every_table else 'the key table of each fragment'}")
             logger.info(f"  - Key table join: {'COALESCE(k, k), isolated (--isolate-key-table-join)' if args.isolate_key_table_join else 'k'}")
+    if args.population_form != "distinct":
+        unique = ", without the outer DISTINCT (--population-key-unique)" if args.population_key_unique else ""
+        logger.info(f"- Population form: {args.population_form}{unique}")
+        if args.enable_duckdb_acceleration:
+            logger.warning("--population-form exists is for PostgreSQL: with --enable-duckdb-acceleration the fragments run as they are")
         # The lookup generates each fragment's sub-variants with these settings, also for fragments that another
         # client generated and pushed; generated with other settings, they find fewer cached relaxations
         settings = variant_settings(args, constraint_args, "<partition key>", None)
