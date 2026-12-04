@@ -4,6 +4,11 @@
 
 ### Added
 
+- `queue_priority` for the query variant queue (`--queue-priority` in `pcache-add` and `pcache-monitor`,
+  `QUERY_QUEUE_PRIORITY`): `smallest_first` (the default, as before), `largest_first` or `none`. With
+  `largest_first` a new variant gets the number of tables in its outer FROM as priority, so the most specific variants
+  of all queued queries are populated first; a re-push still adds 1. Use one setting for all clients of a queue. The
+  Redis provider has no priorities and ignores it, with a warning.
 - `population_form="exists"` for `populate_query_variants`, `pcache-add --direct` and `pcache-monitor`
   (`--population-form`, `PARTITION_CACHE_POPULATION_FORM`): a variant that joins a partition-join table is executed
   as `SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM ... WHERE ...)`, which
@@ -23,6 +28,14 @@
 
 - Nothing by default: the generated variants, their hashes, the executed and stored texts and the queue priorities
   are those of 1.1.4.
+- Nothing by default: the queue priorities and the pop order are those of 1.1.4. `pcache-monitor` logs the rule
+  (`- Variant queue priority: smallest_first`) in place of `- Variant queue size priority: ENABLED`.
+
+### Deprecated
+
+- `size_priority`, `--size-priority` / `--no-size-priority` and `QUERY_QUEUE_SIZE_PRIORITY` are aliases of
+  `queue_priority` (`smallest_first` / `none`) and keep working. Given together with a `queue_priority` that names
+  another rule, they raise a `ValueError`.
 
 ## 1.1.4
 

@@ -3,10 +3,12 @@ Redis queue handler implementation.
 """
 
 import json
+import os
 import typing
 from logging import getLogger
 
 from partitioncache.queue_handler.abstract import AbstractQueueHandler
+from partitioncache.queue_handler.size_priority import QUEUE_PRIORITY_ENV, QueuePriority
 
 logger = getLogger("PartitionCache")
 
@@ -55,6 +57,14 @@ class RedisQueueHandler(AbstractQueueHandler):
 
         return self._redis_client
 
+    def _warn_queue_priority_ignored(self, queue_priority: str | None) -> None:
+        """Warn once that this queue pops in push order, when a priority rule other than ``none`` is asked for."""
+        rule = queue_priority or os.getenv(QUEUE_PRIORITY_ENV, "").strip().lower() or None
+        if rule in (None, "none") or getattr(self, "_queue_priority_warned", False):
+            return
+        self._queue_priority_warned = True
+        logger.warning(f"The Redis queue has no priorities and pops in push order; queue priority {rule!r} is ignored")
+
     def _get_queue_key(self, suffix: str) -> str:
         """Get queue key with appropriate suffix."""
         return f"{self.queue_key}_{suffix}"
@@ -91,6 +101,7 @@ class RedisQueueHandler(AbstractQueueHandler):
         partition_datatype: str | None = None,
         cache_backend: str | None = None,
         size_priority: bool | None = None,
+        queue_priority: QueuePriority | None = None,
     ) -> bool:
         """
         Push query variants (as (query, hash) pairs) directly to the query variant queue
@@ -102,10 +113,13 @@ class RedisQueueHandler(AbstractQueueHandler):
             partition_datatype (str): The datatype of the partition key (default: None).
             cache_backend (str): The cache backend to use for processing (default: None, uses processor config).
             size_priority (bool): Ignored: a Redis list has no priority and pops in push order.
+            queue_priority (str): Ignored, with a warning (once per handler) for a rule other than ``none``, given here or
+                in QUERY_QUEUE_PRIORITY.
 
         Returns:
             bool: True if all variants were pushed successfully, False otherwise.
         """
+        self._warn_queue_priority_ignored(queue_priority)
         try:
             r = self._get_redis_connection()
             queue_key = self._get_queue_key("query_fragment")

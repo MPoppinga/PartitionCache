@@ -80,6 +80,7 @@ def mock_args():
     args.log_query_times = None
     args.disable_lazy_insertion = False
     args.size_priority = None
+    args.queue_priority = None
     return args
 
 
@@ -159,7 +160,7 @@ class TestQueryFragmentProcessor:
             max_conditions_removed=mock_args.max_conditions_removed,
         )
         mock_push_fragments.assert_called_once_with(
-            [("SELECT DISTINCT t1.partition_key FROM test_table t1", "hash1")], "test_partition_key", "integer", cache_backend=None, size_priority=None
+            [("SELECT DISTINCT t1.partition_key FROM test_table t1", "hash1")], "test_partition_key", "integer", cache_backend=None, size_priority=None, queue_priority=None
         )
 
     @pytest.mark.parametrize("size_priority", [True, False])
@@ -740,7 +741,7 @@ class TestIntegration:
             max_conditions_removed=mock_args.max_conditions_removed,
         )
         mock_push_to_outgoing.assert_called_once_with(
-            [("SELECT DISTINCT t1.partition_key FROM test_table t1 WHERE t1.id = 1", "hash1")], "test_partition_key", "integer", cache_backend=None, size_priority=None
+            [("SELECT DISTINCT t1.partition_key FROM test_table t1 WHERE t1.id = 1", "hash1")], "test_partition_key", "integer", cache_backend=None, size_priority=None, queue_priority=None
         )
 
 

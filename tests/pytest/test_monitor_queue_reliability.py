@@ -37,6 +37,7 @@ def args():
     args.size_priority = None
     args.population_form = "distinct"
     args.population_key_unique = False
+    args.queue_priority = None
     args.skip_partition_key_joins = []
     args.grid_cell_size = None
     original = getattr(mcq, "args", None)

@@ -253,35 +253,56 @@ DO UPDATE SET
     updated_at = CURRENT_TIMESTAMP;
 ```
 
-### Size Priority for Query Variants
+### Queue Priority for Query Variants
 
-By default the variant queue pops the smaller variants of **all** queued queries first, not only within one
-query. A new variant gets the priority
+The variant queue pops the highest priority first, across **all** queued queries, not only within one query. A new
+variant gets its priority from the queue priority rule:
 
-```
-10 - number of tables in its outer FROM
-```
+| Rule | Priority of a new variant | Pops first |
+|---|---|---|
+| `smallest_first` (default) | `10 - tables` | the smallest variants |
+| `largest_first` | `tables` | the most specific variants |
+| `none` | `1` | in push order |
 
-so a 1-table variant gets 9, a 3-table variant 7, and a variant with more than 10 tables a priority below 0 (the
-column is a signed INTEGER, so the order still holds). A push of a variant that is already waiting adds 1, as without
-size priority. A query that is pushed again pushes all its variants again, its smaller sub-variants included, so they
-all gain 1 and keep their order. The variants of a query that is pushed more often can pop before smaller variants of
-other queries; at equal priority the older variant pops first. The order is not fair across sizes: while small
-variants keep arriving, large ones wait.
+`tables` is the number of tables in the variant's outer FROM, counted on the queued `SELECT DISTINCT` text. A
+variant that is not a single SELECT gets priority 1 under every rule. Under every rule a push of a variant that is
+already waiting adds 1. A query that is pushed again pushes all its variants again, so they all gain 1 and keep their
+order; the variants of a query that is pushed more often can pop before variants of other queries that the rule would
+put first. At equal priority the older variant pops first.
 
-Use the same setting for all clients of one queue: variants pushed with it off get priority 1, which a sized variant
-of 9 tables also gets, so they wait behind every sized variant of up to 8 tables. A variant that is not a single
-SELECT gets priority 1 as well.
+- **`smallest_first`** caches the small variants first, so `pcache-monitor --enable-cache-optimization` and
+  `populate_query_variants(..., restrict=True)` can restrict the larger variants with their keys. A variant with more
+  than 10 tables gets a priority below 0 (the column is a signed INTEGER, so the order still holds). The order is not
+  fair across sizes: while small variants keep arriving, large ones wait.
+- **`largest_first`** caches the most specific variant of each query first, the entry that a following query with the
+  same or an extended pattern needs. It suits interactive sessions whose variants are executed by the PostgreSQL queue
+  processor (pg_cron), which runs each variant without a cache restriction, so the small-first order gives it no
+  restriction to use. With `pcache-monitor --enable-cache-optimization` the large variants find fewer cached
+  relaxations to restrict them. While large variants keep arriving, small ones wait.
+- **`none`** pushes every variant with priority 1, the behaviour before size priority.
+
+Use the same setting for all clients of one queue. The rules use different scales, so variants pushed under different
+rules interleave by number, not by size: a 3-table variant pushed with `largest_first` gets 3, as does a 7-table
+variant pushed with `smallest_first`, and a variant pushed with `none` gets 1, as does a 9-table variant under
+`smallest_first`.
 
 Conditions do not enter the priority: `pcache-add --queue` and `pcache-monitor` push each query's variants in
 `order_variants_for_population` order (tables, then conditions), and variants of one size and one query keep that
-push order.
+push order. With `pcache-add --queue-original` the monitor pushes the variants, so its setting applies.
 
-The switch is `--size-priority` / `--no-size-priority` on `pcache-add` and `pcache-monitor`, the
-`QUERY_QUEUE_SIZE_PRIORITY` environment variable (`true` by default; `false`, `0` or `no` turn it off), or the
-`size_priority` argument of `push_to_query_variant_queue`. Turned off, every variant is pushed with priority 1 and a
-re-push adds 1, the behaviour before size priority. `push_to_query_fragment_queue_with_priority` of the PostgreSQL
-handler keeps the priority it is given. The Redis provider has no priorities and ignores the setting.
+The rule is `--queue-priority {smallest_first,largest_first,none}` on `pcache-add` and `pcache-monitor`, the
+`queue_priority` argument of `push_to_query_variant_queue`, or the `QUERY_QUEUE_PRIORITY` environment variable. An
+argument comes first, then `QUERY_QUEUE_PRIORITY`, then `QUERY_QUEUE_SIZE_PRIORITY`, else `smallest_first`. The older
+switch stays as an alias: `--size-priority` / `QUERY_QUEUE_SIZE_PRIORITY=true` / `size_priority=True` is
+`smallest_first`, and `--no-size-priority` / `QUERY_QUEUE_SIZE_PRIORITY=false` (or `0`, `no`) / `size_priority=False`
+is `none`. Two settings of one level that name different rules, such as `--queue-priority largest_first
+--size-priority` or `QUERY_QUEUE_PRIORITY=largest_first` with `QUERY_QUEUE_SIZE_PRIORITY=true`, raise a
+`ValueError`; `pcache-add` and `pcache-monitor` refuse them at start.
+
+The rule only sets the priority at push time: the PostgreSQL queue processor and the handlers pop by priority as
+before. `push_to_query_fragment_queue_with_priority` of the PostgreSQL handler keeps the priority it is given. The
+Redis provider has no priorities and pops in push order; it ignores the rule and logs a warning once when a rule other
+than `none` is asked for.
 
 ### Priority-Based Retrieval
 

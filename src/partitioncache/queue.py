@@ -9,6 +9,7 @@ import os
 from logging import getLogger
 
 from partitioncache.queue_handler import get_queue_handler
+from partitioncache.queue_handler.size_priority import QueuePriority, resolve_queue_priority
 
 logger = getLogger("PartitionCache")
 
@@ -69,6 +70,7 @@ def push_to_query_fragment_queue(
     queue_provider: str | None = None,
     cache_backend: str | None = None,
     size_priority: bool | None = None,
+    queue_priority: QueuePriority | None = None,
 ) -> bool:
     """
     Push query variants (as (query, hash) pairs) directly to the query variant queue.
@@ -82,18 +84,25 @@ def push_to_query_fragment_queue(
         partition_datatype (str): The datatype of the partition key (default: "integer").
         queue_provider (str): The queue provider to use (default: None, which uses the environment variable QUERY_QUEUE_PROVIDER).
         cache_backend (str): The cache backend to use for processing (default: None, uses processor config).
-        size_priority (bool): Pop the smaller fragments of all queries first (PostgreSQL queue). None (default) reads
-            QUERY_QUEUE_SIZE_PRIORITY, which defaults to on; False pushes every fragment with priority 1.
-            The Redis queue has no priority and ignores it.
+        size_priority (bool): Alias of ``queue_priority``: True is ``smallest_first``, False is ``none``.
+        queue_priority (str): Which variants of all queued queries pop first (PostgreSQL queue): ``smallest_first``
+            (a new variant gets 10 - the tables of its outer FROM), ``largest_first`` (its tables) or ``none`` (1);
+            under every rule a push of a waiting variant adds 1. None (default) reads QUERY_QUEUE_PRIORITY, then
+            QUERY_QUEUE_SIZE_PRIORITY (false: ``none``); the default is ``smallest_first``. Use one setting for all
+            clients of a queue. The Redis queue has no priority and ignores it, with a warning.
     Returns:
         bool: True if all variants were pushed successfully, False otherwise.
+
+    Raises:
+        ValueError: For an unknown ``queue_priority``, or for ``queue_priority`` and ``size_priority`` naming different rules.
     """
+    if queue_priority is not None or size_priority is not None:
+        resolve_queue_priority(queue_priority, size_priority)
+    # Handlers read the environment themselves; an unset option is not passed, so handlers written before it keep working
+    options = {name: value for name, value in (("size_priority", size_priority), ("queue_priority", queue_priority)) if value is not None}
     try:
         handler = _get_queue_handler(queue_provider)
-        if size_priority is None:
-            # Handlers read the environment themselves; handlers written before the option keep working
-            return handler.push_to_query_fragment_queue(query_hash_pairs, partition_key, partition_datatype, cache_backend)  # type: ignore[no-any-return]
-        return handler.push_to_query_fragment_queue(query_hash_pairs, partition_key, partition_datatype, cache_backend, size_priority=size_priority)  # type: ignore[no-any-return]
+        return handler.push_to_query_fragment_queue(query_hash_pairs, partition_key, partition_datatype, cache_backend, **options)  # type: ignore[no-any-return]
     except Exception as e:
         logger.error(f"Failed to push query variants to the variant queue: {e}")
         return False
