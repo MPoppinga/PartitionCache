@@ -52,7 +52,7 @@ from partitioncache.queue import (
     push_to_original_query_queue,
     push_to_query_fragment_queue,
 )
-from partitioncache.queue_handler.size_priority import resolve_queue_priority
+from partitioncache.queue_handler.size_priority import queue_priority_log, resolve_queue_priority
 from partitioncache.spatial_grid import GRID_GENERATION_KWARGS
 
 logger = get_thread_aware_logger("PartitionCache")
@@ -1225,7 +1225,7 @@ def main():
 
     _log_execution_settings(args)
 
-    logger.info(f"- Variant queue priority: {resolve_queue_priority(args.queue_priority, args.size_priority)}")
+    logger.info(f"- Variant queue size priority: {queue_priority_log(resolve_queue_priority(args.queue_priority, args.size_priority))}")
 
     # Log lazy insertion configuration
     logger.info(f"- Lazy insertion: {'DISABLED' if args.disable_lazy_insertion else 'ENABLED (when conditions met)'}")

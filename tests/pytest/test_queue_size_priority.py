@@ -14,6 +14,7 @@ from partitioncache.queue_handler.size_priority import (
     SIZE_PRIORITY_ENV,
     fragment_priority,
     fragment_size_priority,
+    queue_priority_log,
     resolve_queue_priority,
     size_priority_enabled,
 )
@@ -137,6 +138,9 @@ class TestRuleSetting:
         monkeypatch.setenv(QUEUE_PRIORITY_ENV, "biggest_first")
         with pytest.raises(ValueError, match="QUERY_QUEUE_PRIORITY"):
             resolve_queue_priority()
+
+    def test_monitor_log_keeps_the_1_1_4_line(self):
+        assert [queue_priority_log(rule) for rule in ("smallest_first", "none", "largest_first")] == ["ENABLED", "DISABLED", "ENABLED (largest_first)"]
 
     @pytest.mark.parametrize("value,expected", [("largest_first", True), ("smallest_first", True), ("none", False)])
     def test_size_priority_enabled_follows_the_rule(self, monkeypatch, value, expected):

@@ -26,10 +26,9 @@
 
 ### Changed
 
-- Nothing by default: the generated variants, their hashes, the executed and stored texts and the queue priorities
-  are those of 1.1.4.
-- Nothing by default: the queue priorities and the pop order are those of 1.1.4. `pcache-monitor` logs the rule
-  (`- Variant queue priority: smallest_first`) in place of `- Variant queue size priority: ENABLED`.
+- Nothing by default: the generated variants, their hashes, the executed and stored texts, the queue priorities,
+  the pop order and the monitor's log line (`- Variant queue size priority: ENABLED`) are those of 1.1.4; with
+  `largest_first` the line reads `ENABLED (largest_first)`.
 
 ### Deprecated
 

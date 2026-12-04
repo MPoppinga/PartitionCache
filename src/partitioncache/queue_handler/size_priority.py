@@ -64,6 +64,11 @@ def _rule(queue_priority: str | None, size_priority: bool | None, rule_name: str
     return cast(QueuePriority, queue_priority)
 
 
+def queue_priority_log(rule: QueuePriority) -> str:
+    """The rule as the monitor logs it: ENABLED or DISABLED as before the rule existed, and the rule if it is new."""
+    return {"smallest_first": "ENABLED", "none": "DISABLED"}.get(rule, f"ENABLED ({rule})")
+
+
 def size_priority_enabled(size_priority: bool | None = None) -> bool:
     """Whether new fragments get a size priority (any rule but ``none``); kept for callers of the size_priority switch."""
     return resolve_queue_priority(size_priority=size_priority) != "none"
