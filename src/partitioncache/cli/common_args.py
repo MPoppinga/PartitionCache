@@ -261,17 +261,17 @@ def add_size_priority_arg(group: argparse.ArgumentParser | argparse._ArgumentGro
 
 
 def add_population_form_args(group: argparse.ArgumentParser | argparse._ArgumentGroup) -> None:
-    """Add --population-form (unset: PARTITIONCACHE_POPULATION_FORM, default distinct) and --population-key-unique."""
+    """Add --population-form (unset: PARTITION_CACHE_POPULATION_FORM, default distinct) and --population-key-unique."""
     from partitioncache.query_processor import POPULATION_FORMS  # here: other CLIs load this module without the query processor
 
     group.add_argument(
         "--population-form",
         choices=list(POPULATION_FORMS),
-        default=os.getenv("PARTITIONCACHE_POPULATION_FORM", "distinct"),
+        default=os.getenv("PARTITION_CACHE_POPULATION_FORM", "distinct"),
         help="The text a query variant is executed in: distinct (default, the variant as it is) or exists (PostgreSQL: a variant "
         "that joins a partition-join table runs as SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS "
         "(...)). The hash, the lookup and the stored query text stay those of the variant (default: distinct, or "
-        "PARTITIONCACHE_POPULATION_FORM)",
+        "PARTITION_CACHE_POPULATION_FORM)",
     )
     group.add_argument(
         "--population-key-unique",
@@ -282,11 +282,11 @@ def add_population_form_args(group: argparse.ArgumentParser | argparse._Argument
 
 
 def check_population_form_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """Refuse a population form from PARTITIONCACHE_POPULATION_FORM that argparse did not check, and --population-key-unique without exists."""
+    """Refuse a population form from PARTITION_CACHE_POPULATION_FORM that argparse did not check, and --population-key-unique without exists."""
     from partitioncache.query_processor import POPULATION_FORMS
 
     if args.population_form not in POPULATION_FORMS:
-        parser.error(f"--population-form (or PARTITIONCACHE_POPULATION_FORM) must be one of {', '.join(POPULATION_FORMS)}, not {args.population_form!r}")
+        parser.error(f"--population-form (or PARTITION_CACHE_POPULATION_FORM) must be one of {', '.join(POPULATION_FORMS)}, not {args.population_form!r}")
     if args.population_key_unique and args.population_form != "exists":
         parser.error("--population-key-unique needs --population-form exists")
 

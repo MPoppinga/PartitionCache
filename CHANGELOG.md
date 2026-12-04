@@ -5,7 +5,7 @@
 ### Added
 
 - `population_form="exists"` for `populate_query_variants`, `pcache-add --direct` and `pcache-monitor`
-  (`--population-form`, `PARTITIONCACHE_POPULATION_FORM`): a variant that joins a partition-join table is executed as
+  (`--population-form`, `PARTITION_CACHE_POPULATION_FORM`): a variant that joins a partition-join table is executed as
   `SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM ... WHERE ...)`, which can
   stop at the first match per key on PostgreSQL; `--population-key-unique` drops the outer `DISTINCT` for a
   partition-join table that holds each key once. The hash, the cache lookup, the queued text and the stored query

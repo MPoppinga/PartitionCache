@@ -408,15 +408,15 @@ def test_cli_options(cli, monkeypatch, capsys):
         check_population_form_args(parser, args)
         return args
 
-    monkeypatch.delenv("PARTITIONCACHE_POPULATION_FORM", raising=False)
+    monkeypatch.delenv("PARTITION_CACHE_POPULATION_FORM", raising=False)
     assert (parse().population_form, parse().population_key_unique) == ("distinct", False)
     assert parse("--population-form", "exists", "--population-key-unique").population_key_unique is True
     with pytest.raises(SystemExit):
         parse("--population-key-unique")
     assert "--population-key-unique needs --population-form exists" in capsys.readouterr().err
-    monkeypatch.setenv("PARTITIONCACHE_POPULATION_FORM", "exists")
+    monkeypatch.setenv("PARTITION_CACHE_POPULATION_FORM", "exists")
     assert parse().population_form == "exists"
-    monkeypatch.setenv("PARTITIONCACHE_POPULATION_FORM", "semi")
+    monkeypatch.setenv("PARTITION_CACHE_POPULATION_FORM", "semi")
     with pytest.raises(SystemExit):
         parse()
     assert "must be one of distinct, exists" in capsys.readouterr().err
