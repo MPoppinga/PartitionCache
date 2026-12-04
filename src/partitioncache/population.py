@@ -30,7 +30,13 @@ from partitioncache.apply_cache import (
 )
 from partitioncache.cache_handler.abstract import AbstractCacheHandler, AbstractCacheHandler_Lazy
 from partitioncache.db_handler.abstract import AbstractDBHandler
-from partitioncache.query_processor import generate_all_query_hash_pairs, order_variants_for_population, variant_key_alias
+from partitioncache.query_processor import (
+    POPULATION_FORMS,
+    generate_all_query_hash_pairs,
+    order_variants_for_population,
+    to_population_form,
+    variant_key_alias,
+)
 
 logger = getLogger("PartitionCache")
 
@@ -112,6 +118,7 @@ def restrict_with_cache(
     planner_collapse_limit: int | None = None,
     fold_key_subqueries: bool | str = False,
     fold_column_resolver: ColumnResolver | None = None,
+    execution_query: str | None = None,
 ) -> Restriction:
     """Restrict a query variant to the cached keys of its relaxations, with the lookup and extension functions of a query.
 
@@ -143,6 +150,9 @@ def restrict_with_cache(
         fold_column_resolver: Decides whether an unqualified column of such a subquery binds inside it (see
             ``catalog_column_resolver``); without it, such subqueries are not folded. pcache-monitor builds one per
             variant on the queried database; populate_query_variants builds one from its db_handler.
+        execution_query: The text the variant is executed in, if it is not ``query`` itself, e.g. its EXISTS form
+            (``to_population_form``). The lookup uses ``query``; the restriction goes on ``execution_query``, on the
+            table whose key it selects, and an unrestricted outcome returns ``execution_query``. None: ``query``.
 
     Raises:
         ValueError: For an unknown method, a spatial or grid key, or join_every_table with
@@ -155,23 +165,31 @@ def restrict_with_cache(
         raise ValueError(f"Unknown {'lazy' if lazy else 'eager'} restriction method {method!r}")
     if join_every_table and kwargs["skip_partition_key_joins"]:
         raise ValueError("join_every_table needs every table joined on the partition key; variants without partition key joins are not")
+    # The text that is restricted and executed; the lookup below stays on the variant itself
+    target = query if execution_query is None else execution_query
 
     p0_alias = None
     if kwargs["skip_partition_key_joins"]:
         p0_alias = variant_key_alias(query, partition_key, sql_dialect)
         if p0_alias is None:
-            return Restriction(query, reason="no_key_alias")
+            return Restriction(target, reason="no_key_alias")
+    elif target != query and not join_every_table:
+        # Another form of the variant (its EXISTS form) has only the table whose key it selects outside a subquery;
+        # every table of the variant is joined on the key with it, so restricting it is restricting the variant
+        p0_alias = variant_key_alias(target, partition_key, sql_dialect)
+        if p0_alias is None:
+            return Restriction(target, reason="no_key_alias")
 
     if lazy:
         subquery, generated, hits = get_partition_keys_lazy(query=query, cache_handler=cache_handler, partition_key=partition_key, **kwargs)
         if hits == 0 or not subquery:
-            return Restriction(query, generated=generated, hits=hits, reason=_miss(generated))
+            return Restriction(target, generated=generated, hits=hits, reason=_miss(generated))
         if max_restriction_keys is not None:
             key_count = cache_handler.count_lazy_keys(subquery)  # type: ignore[attr-defined]
             if key_count is not None and key_count > max_restriction_keys:
-                return Restriction(query, generated=generated, hits=hits, keys=key_count, reason="over_key_limit")
+                return Restriction(target, generated=generated, hits=hits, keys=key_count, reason="over_key_limit")
         restricted = extend_query_with_partition_keys_lazy(
-            query=query,
+            query=target,
             lazy_subquery=subquery,
             partition_key=partition_key,
             method=method,  # type: ignore[arg-type]
@@ -189,18 +207,18 @@ def restrict_with_cache(
 
     keys, generated, hits = get_partition_keys(query=query, cache_handler=cache_handler, partition_key=partition_key, **kwargs)
     if keys is None or hits == 0:
-        return Restriction(query, generated=generated, hits=hits, reason=_miss(generated))
+        return Restriction(target, generated=generated, hits=hits, reason=_miss(generated))
     if hits < min_cache_hits:
-        return Restriction(query, generated=generated, hits=hits, keys=len(keys), reason="below_min_hits")
+        return Restriction(target, generated=generated, hits=hits, keys=len(keys), reason="below_min_hits")
     if max_restriction_keys is not None and len(keys) > max_restriction_keys:
         # A restriction to most of the keys filters little and costs a long key list
-        return Restriction(query, generated=generated, hits=hits, keys=len(keys), reason="over_key_limit")
+        return Restriction(target, generated=generated, hits=hits, keys=len(keys), reason="over_key_limit")
     if method in FLOAT_KEY_REFUSING_METHODS and any(isinstance(k, float) for k in keys):
         # Typed as double precision, a VALUES list would silently miss a real (float4) column; IN and the key tables take the column's type
         logger.warning(f"{method} does not restrict float partition keys (a real column would match none); the variant runs unrestricted, use IN")
-        return Restriction(query, generated=generated, hits=hits, keys=len(keys), reason="float_keys")
+        return Restriction(target, generated=generated, hits=hits, keys=len(keys), reason="float_keys")
     restricted = extend_query_with_partition_keys(
-        query=query,
+        query=target,
         partition_keys=keys,
         partition_key=partition_key,
         method=method,  # type: ignore[arg-type]
@@ -277,6 +295,8 @@ def populate_query_variants(
     isolate_key_table_join: bool = False,
     planner_collapse_limit: int | None = None,
     fold_key_subqueries: bool | str = False,
+    population_form: str = "distinct",
+    population_key_unique: bool = False,
 ) -> PopulationStats:
     """Execute and cache the variants of one query, smallest first, each restricted to the cached keys of its relaxations.
 
@@ -312,11 +332,23 @@ def populate_query_variants(
         fold_key_subqueries: Key-table methods only: fold each variant's partition key subqueries into its key table,
             see ``extend_query_with_partition_keys``. The stored keys are the same either way. Unqualified columns of
             such subqueries are resolved through the catalog of ``db_handler`` (``catalog_column_resolver``).
+        population_form: ``"distinct"`` (default) executes each variant as it is. ``"exists"`` executes a variant
+            that selects the key of its partition-join table in its EXISTS form (``to_population_form``), PostgreSQL
+            only; the hash, the lookup and the stored query text stay those of the variant, and a restriction goes on
+            the partition-join table.
+        population_key_unique: ``"exists"`` only: the partition-join table holds each key once, so the EXISTS form
+            drops its outer DISTINCT.
 
     Returns:
         PopulationStats. An empty eager intersection means the variant has no rows; it is stored as an empty set
         without being executed. A warning is logged if variants had relaxations but none was restricted.
     """
+    if population_form not in POPULATION_FORMS:
+        raise ValueError(f"Unknown population form {population_form!r}, expected one of {POPULATION_FORMS}")
+    if population_key_unique and population_form != "exists":
+        raise ValueError("population_key_unique applies to population_form='exists'")
+    if population_form == "exists" and sql_dialect != "postgres":
+        logger.warning(f"population_form='exists' is for PostgreSQL; the variants run as they are on {sql_dialect}")
     key_list_less = [name for name in _KEY_LIST_LESS_SETTINGS if (variant_settings or {}).get(name) is not None]
     if restrict and key_list_less:
         logger.warning(f"Variants generated with {key_list_less} are populated unrestricted: their restriction is not a key list")
@@ -341,7 +373,8 @@ def populate_query_variants(
             cache_handler.set_query(variant_hash, variant, partition_key)  # keep the query text current
             continue
 
-        to_execute = variant
+        # The text the variant runs in; its hash, lookup and stored text stay the variant's
+        to_execute = to_population_form(variant, partition_key, population_form, key_unique=population_key_unique, sql_dialect=sql_dialect)
         if restrict:
             try:
                 restriction = restrict_with_cache(
@@ -358,6 +391,7 @@ def populate_query_variants(
                     planner_collapse_limit=planner_collapse_limit,
                     fold_key_subqueries=fold_key_subqueries,
                     fold_column_resolver=fold_column_resolver,
+                    execution_query=None if to_execute == variant else to_execute,
                 )
             except Exception as e:
                 logger.warning(f"Cache lookup failed for variant {variant_hash}, it runs unrestricted: {e}")

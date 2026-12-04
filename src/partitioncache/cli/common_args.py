@@ -260,6 +260,37 @@ def add_size_priority_arg(group: argparse.ArgumentParser | argparse._ArgumentGro
     )
 
 
+def add_population_form_args(group: argparse.ArgumentParser | argparse._ArgumentGroup) -> None:
+    """Add --population-form (unset: PARTITION_CACHE_POPULATION_FORM, default distinct) and --population-key-unique."""
+    from partitioncache.query_processor import POPULATION_FORMS  # here: other CLIs load this module without the query processor
+
+    group.add_argument(
+        "--population-form",
+        choices=list(POPULATION_FORMS),
+        default=os.getenv("PARTITION_CACHE_POPULATION_FORM", "distinct"),
+        help="The text a query variant is executed in: distinct (default, the variant as it is) or exists (PostgreSQL: a variant "
+        "that joins a partition-join table runs as SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS "
+        "(...)). The hash, the lookup and the stored query text stay those of the variant (default: distinct, or "
+        "PARTITION_CACHE_POPULATION_FORM)",
+    )
+    group.add_argument(
+        "--population-key-unique",
+        action="store_true",
+        default=False,
+        help="With --population-form exists: the partition-join table holds each key once, so the outer DISTINCT is dropped",
+    )
+
+
+def check_population_form_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Refuse a population form from PARTITION_CACHE_POPULATION_FORM that argparse did not check, and --population-key-unique without exists."""
+    from partitioncache.query_processor import POPULATION_FORMS
+
+    if args.population_form not in POPULATION_FORMS:
+        parser.error(f"--population-form (or PARTITION_CACHE_POPULATION_FORM) must be one of {', '.join(POPULATION_FORMS)}, not {args.population_form!r}")
+    if args.population_key_unique and args.population_form != "exists":
+        parser.error("--population-key-unique needs --population-form exists")
+
+
 def add_verbosity_args(parser: argparse.ArgumentParser) -> None:
     """
     Add verbosity control arguments to an ArgumentParser.
