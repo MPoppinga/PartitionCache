@@ -937,6 +937,32 @@ def validate_queue_configuration():
     return validate_queue_configuration()
 
 
+def _log_execution_settings(args) -> None:
+    """Log the cache optimization of the fragments (with the variant settings of its lookup) and the population form."""
+    if args.enable_cache_optimization and not args.disable_cache_optimization:
+        logger.info("- Cache optimization ENABLED:")
+        logger.info(f"  - Method: {args.cache_optimization_method}")
+        logger.info(f"  - Min cache hits: {args.min_cache_hits}")
+        logger.info(f"  - Max restriction keys: {args.max_restriction_keys if args.max_restriction_keys is not None else 'no limit'}")
+        logger.info(f"  - Prefer lazy: {args.prefer_lazy_optimization}")
+        if args.planner_collapse_limit is not None:
+            logger.info(f"  - Planner collapse limit: {args.planner_collapse_limit}")
+        if args.cache_optimization_method in JOIN_METHODS:
+            logger.info(f"  - Joined tables: {'every table (--join-every-table)' if args.join_every_table else 'the key table of each fragment'}")
+            logger.info(f"  - Key table join: {'COALESCE(k, k), isolated (--isolate-key-table-join)' if args.isolate_key_table_join else 'k'}")
+        # The lookup generates each fragment's sub-variants with these settings, also for fragments that another
+        # client generated and pushed; generated with other settings, they find fewer cached relaxations
+        settings = variant_settings(args, constraint_args, "<partition key>", None)
+        settings.pop("geometry_column", None)
+        settings["skip_partition_key_joins"] = f"for {sorted(args.skip_partition_key_joins)} and geometry keys"
+        logger.info(f"  - Variant settings of decomposition and lookup: {settings}")
+    if args.population_form != "distinct":
+        unique = ", without the outer DISTINCT (--population-key-unique)" if args.population_key_unique else ""
+        logger.info(f"- Population form: {args.population_form}{unique}")
+        if args.enable_duckdb_acceleration:
+            logger.warning("--population-form exists is for PostgreSQL: with --enable-duckdb-acceleration the fragments run as they are")
+
+
 def main():
     # Argument defaults are read from the environment, so the --env file is loaded first
     load_env_file_before_parsing()
@@ -1190,28 +1216,7 @@ def main():
     else:
         logger.info("- DuckDB query acceleration DISABLED")
 
-    if args.enable_cache_optimization and not args.disable_cache_optimization:
-        logger.info("- Cache optimization ENABLED:")
-        logger.info(f"  - Method: {args.cache_optimization_method}")
-        logger.info(f"  - Min cache hits: {args.min_cache_hits}")
-        logger.info(f"  - Max restriction keys: {args.max_restriction_keys if args.max_restriction_keys is not None else 'no limit'}")
-        logger.info(f"  - Prefer lazy: {args.prefer_lazy_optimization}")
-        if args.planner_collapse_limit is not None:
-            logger.info(f"  - Planner collapse limit: {args.planner_collapse_limit}")
-        if args.cache_optimization_method in JOIN_METHODS:
-            logger.info(f"  - Joined tables: {'every table (--join-every-table)' if args.join_every_table else 'the key table of each fragment'}")
-            logger.info(f"  - Key table join: {'COALESCE(k, k), isolated (--isolate-key-table-join)' if args.isolate_key_table_join else 'k'}")
-    if args.population_form != "distinct":
-        unique = ", without the outer DISTINCT (--population-key-unique)" if args.population_key_unique else ""
-        logger.info(f"- Population form: {args.population_form}{unique}")
-        if args.enable_duckdb_acceleration:
-            logger.warning("--population-form exists is for PostgreSQL: with --enable-duckdb-acceleration the fragments run as they are")
-        # The lookup generates each fragment's sub-variants with these settings, also for fragments that another
-        # client generated and pushed; generated with other settings, they find fewer cached relaxations
-        settings = variant_settings(args, constraint_args, "<partition key>", None)
-        settings.pop("geometry_column", None)
-        settings["skip_partition_key_joins"] = f"for {sorted(args.skip_partition_key_joins)} and geometry keys"
-        logger.info(f"  - Variant settings of decomposition and lookup: {settings}")
+    _log_execution_settings(args)
 
     logger.info(f"- Variant queue size priority: {'ENABLED' if size_priority_enabled(args.size_priority) else 'DISABLED'}")
 

@@ -5,6 +5,7 @@ executes exactly what 1.1.4 executed. The PostgreSQL tests run with PARTITIONCAC
 """
 
 import hashlib
+import logging
 import os
 import re
 import sys
@@ -331,6 +332,49 @@ def _monitor_args(**overrides):
     for name, value in overrides.items():
         setattr(args, name, value)
     return args
+
+
+def _startup_args(**overrides):
+    values = {
+        "enable_cache_optimization": True,
+        "disable_cache_optimization": False,
+        "cache_optimization_method": "IN",
+        "min_cache_hits": 1,
+        "max_restriction_keys": None,
+        "prefer_lazy_optimization": False,
+        "planner_collapse_limit": None,
+        "join_every_table": False,
+        "isolate_key_table_join": False,
+        "skip_partition_key_joins": [],
+        "population_form": "distinct",
+        "population_key_unique": False,
+        "enable_duckdb_acceleration": False,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _startup_log(caplog, **overrides) -> list[str]:
+    from partitioncache.cli import monitor_cache_queue as monitor
+
+    caplog.clear()
+    with patch.object(monitor, "variant_settings", return_value={"min_component_size": 1}), caplog.at_level(logging.INFO, logger="PartitionCache"):
+        monitor._log_execution_settings(_startup_args(**overrides))
+    return [record.getMessage() for record in caplog.records]
+
+
+def test_monitor_startup_log_keeps_the_variant_settings_under_cache_optimization(caplog):
+    settings_line = "  - Variant settings of decomposition and lookup: {'min_component_size': 1, 'skip_partition_key_joins': 'for [] and geometry keys'}"
+    default = _startup_log(caplog)
+    assert default[0] == "- Cache optimization ENABLED:"
+    assert default[-1] == settings_line
+    assert not any("Population form" in line for line in default)
+
+    exists_without_optimization = _startup_log(caplog, enable_cache_optimization=False, population_form="exists")
+    assert exists_without_optimization == ["- Population form: exists"]
+
+    both = _startup_log(caplog, population_form="exists", population_key_unique=True)
+    assert both[-2:] == [settings_line, "- Population form: exists, without the outer DISTINCT (--population-key-unique)"]
 
 
 def test_monitor_population_text():

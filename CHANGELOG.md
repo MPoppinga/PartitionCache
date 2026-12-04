@@ -5,14 +5,16 @@
 ### Added
 
 - `population_form="exists"` for `populate_query_variants`, `pcache-add --direct` and `pcache-monitor`
-  (`--population-form`, `PARTITION_CACHE_POPULATION_FORM`): a variant that joins a partition-join table is executed as
-  `SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM ... WHERE ...)`, which can
-  stop at the first match per key on PostgreSQL; `--population-key-unique` drops the outer `DISTINCT` for a
-  partition-join table that holds each key once. The hash, the cache lookup, the queued text and the stored query
-  text stay those of the `SELECT DISTINCT` form, so existing cache entries remain valid and both forms can populate
-  the same cache; a restriction with the cache goes on the partition-join table. Variants without a partition-join
-  table, with a partition-key subquery, or with geometry or grid output keep the `SELECT DISTINCT` form, as do
-  other dialects and fragments run with DuckDB acceleration. The rewrite is
+  (`--population-form`, `PARTITION_CACHE_POPULATION_FORM`): a variant that joins a partition-join table is executed
+  as `SELECT DISTINCT p1.<key> FROM <partition-join table> AS p1 WHERE EXISTS (SELECT 1 FROM ... WHERE ...)`, which
+  can stop at the first match per key on PostgreSQL; `--population-key-unique` drops the outer `DISTINCT` for a
+  partition-join table that holds each key once (not checked: on a table that holds a key more than once the key
+  sets stay right, but `postgresql_array` lazy insertion stores the duplicates and counts them). The hash, the cache
+  lookup, the queued text and the stored query text stay those of the `SELECT DISTINCT` form, so existing cache
+  entries remain valid and both forms can populate the same cache; a restriction with the cache goes on the
+  partition-join table. Variants without a partition-join table, with a partition-key subquery, or with geometry or
+  grid output keep the `SELECT DISTINCT` form, as do other dialects and fragments run with DuckDB acceleration. The
+  PostgreSQL queue processor (`pcache-postgresql-queue-processor`) runs fragments as they are. The rewrite is
   `partitioncache.query_processor.to_population_form`.
 - `restrict_with_cache(execution_query=...)`: the lookup uses the variant, the restriction goes on the text it is
   executed in.
